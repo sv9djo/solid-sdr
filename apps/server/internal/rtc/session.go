@@ -79,6 +79,12 @@ type clientSession struct {
 	audioTrack *webrtc.TrackLocalStaticSample
 	clientIP   string
 
+	allowed    allowedRadios
+	restricted bool           // operator: no station-wide or risky commands
+	limits     operatorLimits // mic input / TX profile / TX delay rules for this operator
+	policy     txPolicy
+	ycUser     string // callsign from the gateway, for the activity log
+
 	mu    sync.Mutex
 	pc    *webrtc.PeerConnection
 	radio *radioConn
@@ -388,6 +394,13 @@ func (cs *clientSession) serveDiscovery(ctx context.Context, dc *webrtc.DataChan
 }
 
 func (cs *clientSession) openTCP(ctx context.Context, dc *webrtc.DataChannel) {
+	if !cs.allowed.permits(dc.Label()) {
+		log.Printf("[rtc] client %s denied radio %q by gateway", cs.clientIP, dc.Label())
+		_ = dc.Close()
+
+		return
+	}
+
 	rc, err := newRadioConn(ctx, dc, dc.Label(), cs.reportServerToRadioDiagnostics)
 	if err != nil {
 		log.Printf("[rtc] tcp dial %q: %v", dc.Label(), err)
@@ -399,6 +412,12 @@ func (cs *clientSession) openTCP(ctx context.Context, dc *webrtc.DataChannel) {
 	cs.mu.Lock()
 	cs.radio = rc
 	cs.mu.Unlock()
+
+	lines := &lineBuffer{}
+	radioAddr := dc.Label()
+	rc.slices.setOnTx(func(start time.Time, seconds, freqMHz float64, mode string) {
+		reportTx(cs.ycUser, radioAddr, start, seconds, freqMHz, mode)
+	})
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 		cs.mu.Lock()
 		r := cs.radio
@@ -412,9 +431,48 @@ func (cs *clientSession) openTCP(ctx context.Context, dc *webrtc.DataChannel) {
 			return
 		}
 
-		r.noteOutgoingCommand(msg.Data)
+		// Filter whole lines only, so a command split over two messages
+		// cannot slip past the checks. 8.2.2: always, since the ATU rule is
+		// for every client (admins too).
+		data := lines.push(msg.Data)
+		if len(data) == 0 {
+			return
+		}
 
-		err := r.writeTCP(msg.Data)
+		data = filterAtuCommands(data, func(cmd string) {
+			log.Printf("[rtc] client %s: blocked %q (ATU stays off)", cs.clientIP, cmd)
+		})
+
+		data = filterDaxCommands(data, r.slices, func(cmd, mode string) {
+			log.Printf("[rtc] client %s: blocked %q (no DAX in %s)", cs.clientIP, cmd, strings.ToUpper(mode))
+		})
+
+		if cs.restricted || cs.policy.active() || guardOn {
+
+			if cs.restricted {
+				lim := cs.limits
+				lim.stationMic = r.slices.stationMicProfile()
+				data = filterOperatorCommands(data, lim, func(cmd string) {
+					log.Printf("[rtc] client %s: blocked operator command %q", cs.clientIP, cmd)
+				})
+			}
+
+			data = filterPolicyCommands(data, cs.policy, r.slices, func(cmd, why string) {
+				log.Printf("[rtc] client %s: blocked %q (%s)", cs.clientIP, cmd, why)
+			})
+
+			data = filterGuardCommands(data, radioAddr, r.slices, time.Now(), func(cmd, band string) {
+				log.Printf("[rtc] client %s: blocked %q (band %s is guarded)", cs.clientIP, cmd, band)
+			})
+
+			data = capRfPower(data, guard.maxRfPower(radioAddr, time.Now()), func(cmd string, maxRf int) {
+				log.Printf("[rtc] client %s: %q capped to %d (amplifier in Operate)", cs.clientIP, cmd, maxRf)
+			})
+		}
+
+		r.noteOutgoingCommand(data)
+
+		err := r.writeTCP(data)
 		if err != nil {
 			log.Printf("[rtc] tcp write: %v", err)
 
@@ -520,6 +578,19 @@ func (cs *clientSession) handleTXTrack(track *webrtc.TrackRemote) {
 // ready, and forwards incoming data channel messages to the TCP connection.
 func (cs *clientSession) openUploadProxy(ctx context.Context, dc *webrtc.DataChannel) {
 	addr := dc.Label()
+	if cs.restricted {
+		_ = dc.SendText("error:uploads are for the admin only")
+		_ = dc.Close()
+
+		return
+	}
+
+	if !cs.allowed.permits(addr) {
+		_ = dc.SendText("error:radio not allowed")
+		_ = dc.Close()
+
+		return
+	}
 
 	dialer := net.Dialer{Timeout: 10 * time.Second}
 

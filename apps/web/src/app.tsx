@@ -26,8 +26,9 @@ import { FPSCounter } from "./components/fps";
 import { Panafalls } from "./components/panafall/panafalls";
 import { RadioSidebar } from "./components/radio-sidebar";
 import { ReleaseNotification } from "./components/release-notification";
-import { ReloadPrompt } from "./components/reload-prompt";
 import { ToolsSidebar } from "./components/tools-sidebar";
+import { YcBridge } from "./components/yc-bridge";
+import { YcTapForAudio } from "./components/yc-tap-audio";
 import { Button } from "./components/ui/button";
 import { Callout, CalloutContent, CalloutTitle } from "./components/ui/callout";
 import { AudioProvider } from "./context/audio-provider";
@@ -169,6 +170,8 @@ function AppRoot(props: RouteSectionProps) {
                   <RuntimeProvider>
                     <AudioProvider>
                       <ControlsProvider>
+                        <YcBridge />
+                        <YcTapForAudio />
                         <AppInner />
                       </ControlsProvider>
                     </AudioProvider>
@@ -178,7 +181,7 @@ function AppRoot(props: RouteSectionProps) {
             </DebugModeProvider>
           </Show>
           <ReleaseNotification />
-          <ReloadPrompt />
+          {/* Youth Console 7.2.2: no offline copy behind the gateway (it served old builds after a Rebuild). */}
         </PreferencesProvider>
         <Toaster />
       </ColorModeProvider>

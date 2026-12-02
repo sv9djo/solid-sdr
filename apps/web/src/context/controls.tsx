@@ -1975,18 +1975,7 @@ export const CONTROL_DEFINITIONS = [
     },
   }),
 
-  defineControl<CommandAction<"radio.atu.startTune">>({
-    target: "radio.atu.startTune",
-    label: "Radio ATU Start Tune",
-    scope: "radio",
-    ops: [],
-    editor: { kind: "command" },
-    execute(ctx) {
-      const radioController = ctx.radio();
-      if (!radioController) return;
-      radioController.startAtuTune();
-    },
-  }),
+  // Youth Console: no "ATU Start Tune" control (the ATU stays off on the station radios).
 
   defineControl<NormalizedControlAction<"radio.rfPower">>({
     target: "radio.rfPower",

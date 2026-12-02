@@ -125,14 +125,31 @@ function Spot(props: {
           onClick={() => {
             if (!props.spot || !props.pan) return;
             radio()?.spot(props.spot.id)?.trigger(props.pan.streamId);
+            // Youth Console: the logger takes the callsign.
+            window.dispatchEvent(
+              new CustomEvent("yc-spot", {
+                detail: {
+                  callsign: props.spot.callsign,
+                  freqMHz: props.spot.rxFreqMHz,
+                },
+              }),
+            );
           }}
         >
           {props.spot.callsign}
         </TooltipTrigger>
         <TooltipContent class="overflow-visible font-mono">
           <TooltipArrow />
-          <Show when={props.spot.timestampSec}>
-            {(ts) => <div>{new Date(ts() * 1000).toLocaleString()}</div>}
+          {/* Youth Console: UTC time and spotter, no date. */}
+          <Show when={props.spot.timestampSec || props.spot.spotterCallsign}>
+            <div>
+              {props.spot.timestampSec
+                ? `${new Date(props.spot.timestampSec * 1000).toISOString().slice(11, 16)}Z`
+                : ""}
+              {props.spot.spotterCallsign
+                ? ` de ${props.spot.spotterCallsign}`
+                : ""}
+            </div>
           </Show>
           <div>{props.spot.comment}</div>
         </TooltipContent>

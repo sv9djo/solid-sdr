@@ -22,6 +22,10 @@ import { DaxAudioTx } from "~/lib/dax-audio-tx";
 import { DaxIqAudioSink } from "~/lib/dax-iq-audio-sink";
 import { createPermission } from "~/lib/permission";
 import { RemoteTxGain } from "~/lib/remote-tx-gain";
+import { ycSetAudioBlocked, ycSetAudioPlayer } from "~/lib/yc-audio";
+import { ycMixResume, ycMixSetSink, ycMixSetStream } from "~/lib/yc-mix";
+import { ycTciSetStream } from "~/lib/yc-tci";
+import { setYcTxGain } from "~/lib/yc-voice";
 import { synchronizeMaps } from "~/lib/utils";
 import { AudioContext } from "./audio";
 import useFlexRadio from "./flexradio";
@@ -137,10 +141,82 @@ export const AudioProvider: ParentComponent = (props) => {
     audio.setAttribute("playsinline", "");
     audio.srcObject = stream;
     setRemoteAudioElement(audio);
-    window.addEventListener("click", () => audio.play().catch(console.error), {
-      once: true,
-    });
+    // Youth Console 7.2.2: iPhone/iPad start audio only from a tap inside this frame, and a tap
+    // on a plain area fires no "click" there: try on every tap or key until it plays, and show
+    // "Tap for audio" while the browser holds it back.
+    const unlockEvents = ["click", "touchend", "pointerup", "keydown"] as const;
+    const stopListening = () => {
+      for (const ev of unlockEvents) window.removeEventListener(ev, play, true);
+    };
+    const play = () => {
+      ycMixResume();
+      audio
+        .play()
+        .then(() => {
+          ycSetAudioBlocked(false);
+          stopListening();
+        })
+        .catch((e: unknown) => {
+          if ((e as DOMException)?.name === "NotAllowedError") ycSetAudioBlocked(true);
+          else console.error(e);
+        });
+    };
+    const listen = () => {
+      for (const ev of unlockEvents) window.addEventListener(ev, play, true);
+    };
+    listen();
+    ycSetAudioPlayer(play);
+    ycMixSetStream(audio, stream); // v8 SO2R: the console's mixer (ears, levels), idle until asked
+    ycTciSetStream(stream); // v8 TCI audio through YC Link, idle until asked
+    play();
+    // Youth Console 8.2.5: an incoming phone call on iPhone/iPad pauses this audio (and the
+    // browser's audio), and nothing started it again: the radio stayed silent until a reload.
+    // Now a pause we did not ask for tries to play again at once and, if the browser wants a tap
+    // first, shows "Tap for audio" and plays on the next tap or key. iOS can also leave the element
+    // "playing" but silent after the call: coming back to the page there re-attaches the stream.
+    let gone = false;
+    const IOS =
+      /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1);
+    let lastRestart = 0;
+    const restart = (reattach: boolean) => {
+      // at most once a second: while the call still holds the audio, each try is paused again
+      if (gone || Date.now() - lastRestart < 1000) return;
+      lastRestart = Date.now();
+      if (reattach) {
+        audio.srcObject = null;
+        audio.srcObject = stream;
+      }
+      listen(); // the same handler is not added twice
+      play();
+    };
+    const onPause = () => restart(false);
+    let hiddenAt = 0;
+    const onVisible = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+        return;
+      }
+      const away = hiddenAt && Date.now() - hiddenAt > 1500;
+      hiddenAt = 0;
+      if (audio.paused) restart(false);
+      else if (IOS && away) restart(true);
+    };
+    const onShow = () => audio.paused && restart(false);
+    audio.addEventListener("pause", onPause);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", onShow);
+    window.addEventListener("focus", onShow);
     onCleanup(() => {
+      gone = true;
+      audio.removeEventListener("pause", onPause);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onShow);
+      window.removeEventListener("focus", onShow);
+      stopListening();
+      ycSetAudioPlayer(undefined);
+      ycMixSetStream(undefined, undefined);
+      ycTciSetStream(undefined);
       audio.srcObject = null;
       setRemoteAudioElement(undefined);
     });
@@ -151,6 +227,7 @@ export const AudioProvider: ParentComponent = (props) => {
     const audio = remoteAudioElement() as
       | (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> })
       | undefined;
+    ycMixSetSink(preferences.remoteAudio.rx.outputDeviceId);
     if (!audio?.setSinkId) return;
     audio.setSinkId(preferences.remoteAudio.rx.outputDeviceId).catch(() => {});
   });
@@ -210,10 +287,12 @@ export const AudioProvider: ParentComponent = (props) => {
     if (!remoteAudioTxStreamId()) return;
     const graph = new RemoteTxGain(untrack(() => state.status.radio.micLevel));
     setRemoteTxGain(graph);
+    setYcTxGain(graph);
     setRemoteAudioTxStream(graph.stream);
     setRemoteAudioTxTrack(graph.stream.getAudioTracks()[0] ?? null);
     onCleanup(() => {
       setRemoteTxGain(undefined);
+      setYcTxGain(undefined);
       setRemoteAudioTxStream(undefined);
       setRemoteAudioTxTrack(null);
       void graph.close();

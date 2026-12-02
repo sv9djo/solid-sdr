@@ -103,6 +103,8 @@ type ResizableHandleProps<T extends ValidComponent = "button"> =
     class?: string;
     pan: PanadapterState;
     onGridChange?: (ticks: FrequencyGridTick[]) => void;
+    /** Youth Console: a press on the scale; dragging left/right zooms. */
+    onZoomDrag?: (e: PointerEvent) => void;
   };
 
 export const Scale = <T extends ValidComponent = "button">(
@@ -112,6 +114,7 @@ export const Scale = <T extends ValidComponent = "button">(
     "class",
     "pan",
     "onGridChange",
+    "onZoomDrag",
   ]);
   const [gridFreqs, setGridFreqs] = createSignal<FrequencyGridTick[]>([]);
   const [ref, setRef] = createSignal<HTMLDivElement>();
@@ -136,7 +139,11 @@ export const Scale = <T extends ValidComponent = "button">(
   });
 
   return (
-    <div class="relative overflow-visible w-full h-0">
+    <div
+      class="relative overflow-visible w-full h-0"
+      onPointerDown={(e) => local.onZoomDrag?.(e)}
+      title="Drag left/right to zoom, up/down to resize"
+    >
       <ResizablePrimitive.Handle
         class={cn(
           "fancy-bg-background flex items-center w-full h-freq-scale bottom-freq-scale justify-around select-none font-mono z-(--z-cell-overlays) translate-x-(--drag-offset)",

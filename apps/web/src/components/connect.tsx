@@ -1,7 +1,7 @@
 import { getModelInfo } from "@repo/flexlib";
 import { Key } from "@solid-primitives/keyed";
-import { useMatch, useNavigate } from "@solidjs/router";
-import { type ComponentProps, createEffect, For, Show } from "solid-js";
+import { useMatch, useNavigate, useSearchParams } from "@solidjs/router";
+import { type ComponentProps, createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import useFlexRadio, { ConnectionState } from "~/context/flexradio";
 import MdiCheckNetworkOutline from "~icons/mdi/check-network-outline";
@@ -30,6 +30,7 @@ import {
 import { ProgressCircle } from "./ui/progress-circle";
 import { Skeleton } from "./ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { ycInConsole, ycRestricted } from "~/lib/yc-role";
 
 const STATUS_MAP: Record<string, ComponentProps<typeof Badge>["variant"]> = {
   Available: "success",
@@ -38,12 +39,60 @@ const STATUS_MAP: Record<string, ComponentProps<typeof Badge>["variant"]> = {
   Updating: "warning",
 };
 
+// Youth Console opens SolidSDR at /connect?yc_radio=<host> for the radio the
+// operator took, so it connects without the dialog. One try per page load. While
+// that try runs the dialog stays hidden behind a "Connecting" line; it appears
+// only when the try fails or the radio is not found within YC_AUTO_WAIT_MS.
+let ycAutoTried = false;
+const YC_AUTO_WAIT_MS = 10_000;
+/** waiting: auto-connect running (dialog hidden); done/failed: the dialog behaves as usual. */
+const [ycAuto, setYcAuto] = createSignal<"idle" | "waiting" | "done" | "failed">("idle");
+
 export default function Connect() {
   const { connect, disconnect, state, client } = useFlexRadio();
 
   const navigate = useNavigate();
   const match = useMatch(() => "/connect");
   const open = () => Boolean(match());
+  const [params] = useSearchParams();
+  const ycHost = () => (typeof params.yc_radio === "string" ? params.yc_radio : "");
+  let ycTimer: ReturnType<typeof setTimeout> | undefined;
+  let ycSawConnecting = false;
+  onCleanup(() => clearTimeout(ycTimer));
+
+  createEffect(() => {
+    const host = ycHost();
+    if (!host || ycAutoTried || !open()) return;
+    if (ycAuto() === "idle") {
+      setYcAuto("waiting");
+      ycTimer = setTimeout(() => ycAuto() === "waiting" && setYcAuto("failed"), YC_AUTO_WAIT_MS);
+    }
+    if (state.connectModal.status !== ConnectionState.disconnected) return;
+    const radio = state.discoveredRadios[host];
+    if (!radio || radio.status !== "Available") return;
+    ycAutoTried = true;
+    connect({ host: radio.host, port: radio.port });
+  });
+
+  // Follow the auto-connect: connected = done; back to disconnected after trying = failed.
+  createEffect(() => {
+    if (ycAuto() !== "waiting") return;
+    const status = state.connectModal.status;
+    if (status === ConnectionState.connected) {
+      clearTimeout(ycTimer);
+      setYcAuto("done");
+    } else if (status !== ConnectionState.disconnected) {
+      ycSawConnecting = true;
+    } else if (ycSawConnecting) {
+      clearTimeout(ycTimer);
+      setYcAuto("failed");
+    }
+  });
+  const ycHidden = () => open() && ycAuto() === "waiting";
+  const ycRadioName = () => {
+    const r = state.discoveredRadios[ycHost()];
+    return r ? getModelInfo(r.model).modelName : ycHost();
+  };
 
   // Opening the dialog acts as "disconnect" when a connection is live; the
   // RouteGuard in app.tsx handles navigating here on connection loss and
@@ -59,13 +108,23 @@ export default function Connect() {
     state.clientHandle ? "Disconnect from radio" : "Connect to radio";
 
   return (
+    <>
+    <Show when={ycHidden()}>
+      <div class="fixed inset-x-0 top-1/3 z-50 flex justify-center pointer-events-none">
+        <div class="flex items-center gap-2 rounded-md border fancy-bg-background px-4 py-2 text-sm shadow">
+          <ProgressCircle size="xs" value={state.connectModal.stage * 33.33} />
+          Connecting to {ycRadioName()}…
+        </div>
+      </div>
+    </Show>
     <Dialog
-      open={open()}
+      open={open() && !ycHidden()}
       onOpenChange={(openState) => {
         (document.activeElement as HTMLElement)?.blur();
         navigate(openState ? "/connect" : "/");
       }}
     >
+      <Show when={!ycInConsole}>
       <Tooltip>
         <DialogTrigger
           as={TooltipTrigger}
@@ -83,6 +142,7 @@ export default function Connect() {
         </DialogTrigger>
         <TooltipContent>{label()}</TooltipContent>
       </Tooltip>
+      </Show>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Connect</DialogTitle>
@@ -134,7 +194,7 @@ export default function Connect() {
                       </div>
                       <span class="text-muted-foreground">{radio.host}</span>
                     </div>
-                    <Show when={radio.guiClients}>
+                    <Show when={ycRestricted() ? undefined : radio.guiClients}>
                       {(guiClients) => (
                         <div>
                           <DropdownMenu>
@@ -231,5 +291,6 @@ export default function Connect() {
         </Card>
       </DialogContent>
     </Dialog>
+    </>
   );
 }

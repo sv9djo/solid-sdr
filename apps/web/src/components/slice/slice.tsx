@@ -73,6 +73,7 @@ export function Slice(props: {
     visualAnchorX,
     panadapterWrapperSize,
     panafallPortalRef,
+    clickTuneAt,
   } = usePanafall();
   const sliceController = () => props.sliceController();
   const [flag, setFlag] = createSignal<HTMLElement>();
@@ -86,6 +87,7 @@ export function Slice(props: {
     originFreq: 0,
     offset: 0,
     contain: 0,
+    moved: false,
   });
   const flagSize = createElementSize(flag);
   const { preferences } = usePreferences();
@@ -142,24 +144,87 @@ export function Slice(props: {
   const [anchorX, setAnchorX] = createSignal(0);
   createEffect(() => setAnchorX(visualAnchorX(props.slice)));
 
+  // [yc] 11-10 / 11-16: the slice whose flag could cover this one's: the SPLIT partner, else the
+  // nearest other slice of this panadapter whose flag can reach this one (two flag widths: two flags
+  // opening towards each other overlap up to there). "away" is the side that opens away from it.
+  // 11-16: the radio brings a SPLIT pair back as two plain slices after a band change, and near the
+  // edge of the panadapter the side away from the partner was used even when it ran out of view, so
+  // the flag's close (X) column (on its outer end) was hidden or covered on some bands.
+  const neighbour = createMemo<
+    { other: SliceState; away: "left" | "right" } | undefined
+  >(() => {
+    const flagWidth = flagSize.width ?? 0;
+    if (!flagWidth || props.slice.diversityChild) return undefined;
+    const me = props.slice;
+    const x = sliceAnchorX(me);
+    let best: SliceState | undefined = splitPartner() ?? undefined;
+    if (!best) {
+      let bestDx = Infinity;
+      for (const other of Object.values(state.status.slice)) {
+        if (!other || other.id === me.id || other.diversityChild) continue;
+        if (other.panadapterStreamId !== me.panadapterStreamId) continue;
+        const dx = Math.abs(sliceAnchorX(other) - x);
+        if (dx < bestDx) {
+          bestDx = dx;
+          best = other;
+        }
+      }
+      if (!best || bestDx > 2 * flagWidth) return undefined;
+    }
+    const away: "left" | "right" =
+      best.frequencyMHz > me.frequencyMHz
+        ? "left"
+        : best.frequencyMHz < me.frequencyMHz
+          ? "right"
+          : // Same frequency: the lower slice letter opens left, the other right.
+            Number(me.id) < Number(best.id)
+            ? "left"
+            : "right";
+    return { other: best, away };
+  });
+
+  /** A flag of this width at anchor x opening to this side stays inside the visible panadapter. */
+  const flagFits = (x: number, side: "left" | "right", flagWidth: number) => {
+    const width = panadapterWrapperSize.width ?? 0;
+    if (!width) return true;
+    const insets = settledInsets();
+    return side === "left"
+      ? x - flagWidth >= insets.left
+      : x + flagWidth <= width - insets.right;
+  };
+
+  // [yc] 11-16: the flag cannot open away from its neighbour (edge of the view): it opens where it
+  // fits and moves down one flag height, so neither flag covers the other's X and TX buttons. When
+  // neither of the two can open away, only the higher slice letter moves down.
+  const flagDrop = createMemo(() => {
+    const n = neighbour();
+    const flagWidth = flagSize.width ?? 0;
+    if (!n || !flagWidth) return false;
+    const otherAway = n.away === "left" ? "right" : "left";
+    if (flagFits(anchorX(), n.away, flagWidth)) return false;
+    const otherX =
+      sliceAnchorX(n.other) + (anchorX() - sliceAnchorX(props.slice));
+    if (Math.abs(otherX - anchorX()) > 2 * flagWidth) return false;
+    if (flagFits(otherX, otherAway, flagWidth)) return true;
+    return Number(props.slice.id) > Number(n.other.id);
+  });
+
   // Hysteresis reducer: keeps the current side until the flag would poke past
   // a visible edge, then flips to whichever side has more room.
   const flagSide = createMemo<"left" | "right">((side) => {
     if (props.slice.diversityParent) return "left";
     if (props.slice.diversityChild) return "right";
 
-    const partnerFreqMHz = splitPartner()?.frequencyMHz;
-    if (partnerFreqMHz !== undefined) {
-      if (partnerFreqMHz > props.slice.frequencyMHz) return "left";
-      if (partnerFreqMHz < props.slice.frequencyMHz) return "right";
-    }
-
     const width = panadapterWrapperSize.width ?? 0;
-    if (!width) return side;
+    const n = neighbour();
+    if (!width) return n?.away ?? side;
     const insets = settledInsets();
     const x = anchorX();
     const flagWidth = flagSize.width ?? 0;
     const visRight = width - insets.right;
+
+    // [yc] 11-10: away from the SPLIT partner or a slice close by, as long as it stays in view.
+    if (n && flagFits(x, n.away, flagWidth)) return n.away;
     const flagLeft = side === "left" ? x - flagWidth : x;
     const flagRight = side === "left" ? x : x + flagWidth;
     if (flagLeft < insets.left || flagRight > visRight) {
@@ -172,6 +237,12 @@ export function Slice(props: {
     onMove({ x }) {
       if (!dragState.dragging) return;
       const localX = clientXToCellX(x);
+      // Youth Console 8 (11-09): a click (or double click) inside the filter is not a drag. One
+      // pixel of hand jitter used to snap the slice to the step grid (14.0253 -> 14.025/14.030).
+      if (!dragState.moved) {
+        if (Math.abs(localX - dragState.originX) < 5) return;
+        setDragState("moved", true);
+      }
       const newOffset = dragState.originX - localX;
 
       // Round frequency to the nearest step
@@ -198,10 +269,10 @@ export function Slice(props: {
       sliceController().setFrequency(freq, false);
     },
     onUp() {
-      setDragState({ dragging: false, contain: 0 });
+      setDragState({ dragging: false, contain: 0, moved: false });
     },
     onLeave() {
-      setDragState({ dragging: false, contain: 0 });
+      setDragState({ dragging: false, contain: 0, moved: false });
     },
   });
 
@@ -320,14 +391,20 @@ export function Slice(props: {
               "cursor-grabbing": dragState.dragging,
             }}
             onPointerDown={(event) => {
+              // Youth Console 8 (11-09): the right button opens the menu, it does not drag.
+              if (event.button !== 0) return;
               setDragState({
                 dragging: true,
+                moved: false,
                 originX: clientXToCellX(event.clientX),
                 originFreq: props.slice.frequencyMHz,
                 offset: 0,
               });
               makeActive();
             }}
+            // Youth Console 8 (11-09): a double click on a signal inside the filter tunes to it, as
+            // everywhere else on the panadapter (the filter used to swallow it: "nothing happens").
+            onDblClick={(event) => clickTuneAt(event.clientX)}
           >
             <div class="absolute inset-y-0 left-1/2">
               <Show
@@ -404,6 +481,11 @@ export function Slice(props: {
                 "right-0": flagSide() === "left",
               }}
               style={{
+                // [yc] 11-16: one flag height lower when it could not open away from its neighbour.
+                top:
+                  flagDrop() && flagSize.height
+                    ? `${Math.ceil(flagSize.height) + 2}px`
+                    : undefined,
                 // Quantize the box width to the device pixel grid so both
                 // edges land on device pixels; the ≤1-device-px slack sits at
                 // the far edge (inner is marker-side-pinned).

@@ -18,6 +18,11 @@ function syncPorts(midi?: MIDIAccess) {
 
 function onStateChange() {
   syncPorts(attachedAccess);
+  for (const id of inputErrors.keys().toArray()) {
+    const input = inputs.get(id);
+    if (input) checkInput(input);
+    else inputErrors.delete(id);
+  }
 }
 
 function ensureMIDIAccess(options?: MIDIOptions) {
@@ -56,6 +61,32 @@ function ensureMIDIAccess(options?: MIDIOptions) {
 
   return accessRequest;
 }
+
+// Youth Console 8.2.3: Chrome lists a controller that another program holds open (the YC Link
+// MIDI controller, DJ software) but never delivers its messages, so "Add Mapping" waited for input
+// forever and no action could be picked. Open each input explicitly and keep the reason when it
+// cannot be opened or stays disconnected.
+const inputErrors = new ReactiveMap<string, string>();
+
+function checkInput(input: MIDIInput) {
+  if (input.state === "connected" && input.connection === "open") {
+    inputErrors.delete(input.id);
+  } else if (input.state === "disconnected") {
+    inputErrors.set(input.id, "the device is not available to the browser");
+  }
+}
+
+export function openMIDIInput(input: MIDIInput) {
+  input.open().then(
+    () => checkInput(input),
+    (error: Error) => {
+      console.error(`MIDI: cannot open ${input.name}`, error);
+      inputErrors.set(input.id, error?.message || "the device is in use");
+    },
+  );
+}
+
+export const midiInputErrors = inputErrors;
 
 export function createMIDIAccess(
   options?: MIDIOptions,

@@ -48,7 +48,7 @@ const defaultDaxIqConfig = () => {
 const getDefaults = (): Preferences => ({
   stationName: "",
   smoothScroll: true,
-  mousewheelTuning: false,
+  mousewheelTuning: true,
   invertMousewheelTuning: false,
   enableBlurEffects: true,
   enableTransparencyEffects: true,

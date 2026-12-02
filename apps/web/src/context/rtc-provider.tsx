@@ -18,6 +18,7 @@ import {
 } from "~/lib/rtc-config";
 import { APP_VERSION } from "~/lib/version";
 import { RtcCtx, type RtcState } from "./rtc";
+import { ycIceReady, ycIceServers } from "~/lib/yc-turn";
 
 type SignalingMessage =
   | { type: "answer"; payload: RTCSessionDescriptionInit }
@@ -54,8 +55,15 @@ export const RtcProvider: ParentComponent = (props) => {
   const [remoteAudioTxTrack, setRemoteAudioTxTrack] =
     createSignal<MediaStreamTrack | null>(null);
 
+  // Youth Console v8: the console opens this view for one radio (#/connect?yc_radio=<host>); the
+  // gateway then lets this socket open only that radio (SO2R with two radios: one view each).
+  const ycRadio = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("yc_radio");
   const signalingWs = makeHeartbeatWS(
-    createReconnectingWS("/ws/signal", [], { delay: 3000 }),
+    createReconnectingWS(
+      ycRadio ? `/ws/signal?yc_radio=${encodeURIComponent(ycRadio)}` : "/ws/signal",
+      [],
+      { delay: 3000 },
+    ),
     {
       message: PING_MESSAGE,
       interval: 1000,
@@ -187,9 +195,14 @@ export const RtcProvider: ParentComponent = (props) => {
 
       const config = rtcConfig();
       if (!config) return;
+      // Youth Console: wait (at most 3 s) for the console's TURN relay, for networks that block UDP.
+      if (!ycIceReady()) return;
 
       const pc = new RTCPeerConnection(
-        applyRelayOverride(config, window.location.search),
+        applyRelayOverride(
+          { ...config, iceServers: [...(config.iceServers ?? []), ...ycIceServers()] },
+          window.location.search,
+        ),
       );
 
       onRtcStateChange.apply(pc);

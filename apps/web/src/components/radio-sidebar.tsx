@@ -55,6 +55,7 @@ import {
   SelectValue,
 } from "./ui/select";
 import { SimpleMeter } from "./ui/simple-meter";
+import { ycLimited, ycRestricted } from "~/lib/yc-role";
 import { SimpleSlider } from "./ui/simple-slider";
 import { SimpleSwitch } from "./ui/simple-switch";
 import {
@@ -233,6 +234,7 @@ function TxSection() {
             }}
             label="Tune Power"
           />
+          <Show when={!ycRestricted()}>
           <Select
             class="flex flex-col gap-2 select-none relative"
             value={state.status.radio.profileTxSelection}
@@ -309,6 +311,7 @@ function TxSection() {
             </DropdownMenu>
             <SelectContent />
           </Select>
+          </Show>
           <SimpleSwitch
             checked={state.status.radio.mox}
             disabled={!state.status.radio.txAllowed}
@@ -349,43 +352,7 @@ function TxSection() {
           {/*     </SegmentedControlItemsList> */}
           {/*   </SegmentedControlGroup> */}
           {/* </SegmentedControl> */}
-          <SimpleSwitch
-            checked={
-              state.status.radio.atuTuneStatus.endsWith("_OK") ||
-              state.status.radio.atuTuneStatus.endsWith("_SUCCESSFUL") ||
-              state.status.radio.atuTuneStatus.endsWith("_IN_PROGRESS")
-            }
-            disabled={!state.status.radio.atuEnabled}
-            onChange={(isChecked) => {
-              if (isChecked) {
-                radio()?.startAtuTune();
-              } else {
-                radio()?.bypassAtu();
-              }
-            }}
-            label="ATU"
-            description={
-              <span class="capitalize">
-                {state.status.radio.atuTuneStatus
-                  .replaceAll("_", " ")
-                  .toLowerCase()}
-              </span>
-            }
-            // tooltip="Bypass or engage the Automatic Tuning Unit (ATU)"
-          />
-          <SimpleSwitch
-            checked={state.status.radio.atuMemoriesEnabled}
-            onChange={(isChecked) => {
-              radio()?.setAtuMemoriesEnabled(isChecked);
-            }}
-            label="ATU Memory"
-            description={
-              state.status.radio.atuUsingMemory
-                ? "Using Memory"
-                : "Not Using Memory"
-            }
-            // tooltip="Enable memories for the ATU."
-          />
+          {/* Youth Console: ATU and ATU Memory always off on the station radios, no switches. */}
           <SimpleSwitch
             checked={state.status.apd.enabled}
             disabled={!state.status.apd.configurable}
@@ -551,6 +518,8 @@ function MicSection() {
           );
         }}
       </Show>
+      {/* Youth Console 7.2.2: MIC and TX profiles are the admin's; the console loads the session ones. */}
+      <Show when={!ycRestricted()}>
       <Select
         class="flex flex-col gap-2 select-none relative"
         value={state.status.radio.profileMicSelection}
@@ -627,6 +596,8 @@ function MicSection() {
         </DropdownMenu>
         <SelectContent />
       </Select>
+      </Show>
+      <Show when={!ycLimited()}>
       <Select
         class="flex flex-col gap-2 select-none"
         value={state.status.radio.micSelection}
@@ -647,6 +618,7 @@ function MicSection() {
         </SelectTrigger>
         <SelectContent />
       </Select>
+      </Show>
       <SimpleSwitch
         checked={state.status.radio.micAccessoryEnabled}
         onChange={(isChecked) => {

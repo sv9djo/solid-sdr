@@ -9,6 +9,7 @@ import {
   createMIDIPorts,
   MIDICommand,
   type MidiMapping,
+  openMIDIInput,
   type ParsedMidiMessage,
   parseMidiMessage,
 } from "~/lib/midi";
@@ -250,6 +251,7 @@ export function MidiControl() {
     const handler = onMessage();
     inputs.forEach((input) => {
       input.addEventListener("midimessage", handler);
+      openMIDIInput(input);
     });
     onCleanup(() =>
       inputs.forEach((input) => {

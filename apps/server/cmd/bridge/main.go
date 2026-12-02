@@ -41,11 +41,12 @@ func main() {
 
 	// ---- RTC ----
 	rtcServer := rtc.New(disco, rtc.Options{
-		ICEPortStart: cfg.ICEPortStart,
-		ICEPortEnd:   cfg.ICEPortEnd,
-		STUN:         cfg.StunURLs,
-		NAT1To1IPs:   cfg.NAT1To1IPs,
-		Version:      v,
+		ICEPortStart:   cfg.ICEPortStart,
+		ICEPortEnd:     cfg.ICEPortEnd,
+		STUN:           cfg.StunURLs,
+		NAT1To1IPs:     cfg.NAT1To1IPs,
+		Version:        v,
+		RequireGateway: cfg.RequireGateway,
 
 		ClientSTUN:         cfg.ClientSTUN,
 		TURNURLs:           cfg.TURNURLs,
@@ -78,7 +79,7 @@ func main() {
 		handler = withCORS(handler)
 	}
 
-	addr := fmt.Sprintf(":%d", cfg.HTTPPort)
+	addr := fmt.Sprintf("%s:%d", cfg.HTTPHost, cfg.HTTPPort)
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           handler,

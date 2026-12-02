@@ -33,11 +33,15 @@ var DefaultClientSTUN = []string{
 
 type Config struct {
 	// HTTP
-	HTTPPort      int    `mapstructure:"http-port"`
-	StaticDir     string `mapstructure:"static-dir"`
-	EnableCOI     bool   `mapstructure:"enable-coi"`
-	EnableCORS    bool   `mapstructure:"enable-cors"`
-	DiscoveryPort int    `mapstructure:"discovery-port"`
+	HTTPPort int    `mapstructure:"http-port"`
+	HTTPHost string `mapstructure:"http-host"`
+	// When true, every signaling socket must carry X-YC-Allowed-Radios from the
+	// Youth Console gateway; radios not listed there cannot be opened.
+	RequireGateway bool   `mapstructure:"require-gateway"`
+	StaticDir      string `mapstructure:"static-dir"`
+	EnableCOI      bool   `mapstructure:"enable-coi"`
+	EnableCORS     bool   `mapstructure:"enable-cors"`
+	DiscoveryPort  int    `mapstructure:"discovery-port"`
 
 	// WebRTC / ICE
 	ICEPortStart uint16   `mapstructure:"ice-port-start"`
@@ -80,6 +84,8 @@ func Load() (Config, error) {
 
 	// Flags (with sensible defaults)
 	fs.IntP("http-port", "p", 8080, "HTTP port to listen on")
+	fs.String("http-host", "", "Address to listen on (e.g. 127.0.0.1 behind a gateway); empty = all")
+	fs.Bool("require-gateway", false, "Only allow radios listed in the X-YC-Allowed-Radios header")
 	fs.String("static-dir", "", "Path to serve built UI (optional)")
 	fs.Bool("enable-coi", true, "Enable Cross-Origin-Isolation headers (COOP/COEP)")
 	fs.Bool("enable-cors", true, "Enable permissive CORS headers")

@@ -43,7 +43,11 @@ const Toaster = <T extends ValidComponent = "ol">(
   const [local, others] = splitProps(props as ToastListProps, ["class"]);
   return (
     <Portal>
-      <ToastPrimitive.Region>
+      {/* Youth Console 8.2.6: SolidSDR runs in a frame of the console page, so every click outside it
+          (Operate, the logger) "blurs" this window. Kobalte then paused every toast's timer until the
+          frame got focus again, and notices such as "The Elecraft KPA500 is now in OPERATE mode." stayed
+          up until closed by hand. Hovering a toast still pauses it. */}
+      <ToastPrimitive.Region pauseOnPageIdle={false}>
         <ToastPrimitive.List
           class={cn(
             "fixed top-0 z-100 flex max-h-screen w-full flex-col-reverse gap-2 p-4 sm:bottom-0 sm:right-0 sm:top-auto sm:flex-col md:max-w-105",

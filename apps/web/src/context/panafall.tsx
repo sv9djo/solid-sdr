@@ -140,6 +140,13 @@ export const PanafallContext = createContext<{
   setDragOffset: (px: number) => void;
   /** Converts a cell-local x pixel position to an absolute frequency (MHz). */
   xToFreq: (x: number) => number;
+  /**
+   * Youth Console 8 (11-09): the frequency drawn under a viewport x right now: the cell edge is
+   * measured fresh and a pending pan-drag translate is taken off.
+   */
+  freqAtClientX: (clientX: number) => number;
+  /** Youth Console 8 (11-09): tunes the active slice to what is drawn under a viewport x. */
+  clickTuneAt: (clientX: number) => void;
 }>();
 
 export function usePanafall() {

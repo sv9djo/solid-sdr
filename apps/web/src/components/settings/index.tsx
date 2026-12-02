@@ -10,6 +10,7 @@ import {
 import { Dynamic } from "solid-js/web";
 import useFlexRadio from "~/context/flexradio";
 import { APP_VERSION } from "~/lib/version";
+import { ycAdminTabs, ycRestricted } from "~/lib/yc-role";
 import AreaChartIcon from "~icons/material-symbols/area-chart";
 import BookmarksIcon from "~icons/material-symbols/bookmarks";
 import CableIcon from "~icons/material-symbols/cable";
@@ -235,6 +236,7 @@ export function Settings() {
   const disconnected = () => !state.clientHandle;
   const activeTab = () => {
     const tab = match()?.params.tab;
+    if (tab != null && ycRestricted() && ycAdminTabs.has(tab)) return null;
     return tab != null && tab in tabs ? (tab as keyof typeof tabs) : null;
   };
   const setActiveTab = (tab: keyof typeof tabs) => navigate(`/settings/${tab}`);
@@ -284,6 +286,7 @@ export function Settings() {
             </DropdownMenuIcon>
             App Settings
           </DropdownMenuItem>
+          <Show when={!ycRestricted()}>
           <DropdownMenuItem
             disabled={disconnected()}
             onSelect={() => setActiveTab("radio")}
@@ -293,6 +296,7 @@ export function Settings() {
             </DropdownMenuIcon>
             Radio Setup
           </DropdownMenuItem>
+          </Show>
           <DropdownMenuItem
             disabled={disconnected()}
             onSelect={() => setActiveTab("memory")}
@@ -341,6 +345,7 @@ export function Settings() {
             </DropdownMenuIcon>
             Audio Settings
           </DropdownMenuItem>
+          <Show when={!ycRestricted()}>
           <DropdownMenuItem
             disabled={disconnected()}
             onSelect={() => setActiveTab("multiflex")}
@@ -350,6 +355,7 @@ export function Settings() {
             </DropdownMenuIcon>
             multiFLEX
           </DropdownMenuItem>
+          </Show>
           <DropdownMenuItem
             disabled={disconnected()}
             onSelect={() => setActiveTab("network")}
@@ -359,6 +365,7 @@ export function Settings() {
             </DropdownMenuIcon>
             Network Stats
           </DropdownMenuItem>
+          <Show when={!ycRestricted()}>
           <DropdownMenuItem
             disabled={disconnected()}
             onSelect={() => setActiveTab("waveform")}
@@ -368,6 +375,7 @@ export function Settings() {
             </DropdownMenuIcon>
             Waveforms
           </DropdownMenuItem>
+          </Show>
           <DropdownMenuItem
             disabled={disconnected()}
             onSelect={() => setActiveTab("meters")}
@@ -377,6 +385,7 @@ export function Settings() {
             </DropdownMenuIcon>
             Meters
           </DropdownMenuItem>
+          <Show when={!ycRestricted()}>
           <DropdownMenuItem
             disabled={disconnected()}
             onSelect={() => setActiveTab("profiles")}
@@ -386,6 +395,8 @@ export function Settings() {
             </DropdownMenuIcon>
             Profiles
           </DropdownMenuItem>
+          </Show>
+          <Show when={!ycRestricted()}>
           <DropdownMenuItem
             disabled={disconnected()}
             onSelect={() => setActiveTab("import-export")}
@@ -395,6 +406,7 @@ export function Settings() {
             </DropdownMenuIcon>
             Import/Export
           </DropdownMenuItem>
+          </Show>
         </DropdownMenuContent>
       </DropdownMenu>
     </>

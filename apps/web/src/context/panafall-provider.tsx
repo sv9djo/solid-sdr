@@ -114,6 +114,31 @@ export const PanafallProvider: ParentComponent<{
   const setDragOffset = (px: number) =>
     setDragOffsetRaw(roundToDevicePixels(px));
 
+  // Youth Console 8 (11-09): click-tune lands where the signal is drawn. The old code rounded to
+  // 1 kHz (a CW signal 400 Hz away is outside a 250 Hz filter), used a cell edge measured only on
+  // resize and ignored the pan-drag translate still on screen while the radio moves the pan.
+  const freqAtClientX = (clientX: number) => {
+    const left = panadapterWrapper()?.getBoundingClientRect().left ?? cellLeft();
+    return xToFreq(clientX - left - dragOffset());
+  };
+  const clickTuneAt = (clientX: number) => {
+    const ctrl = panadapterController();
+    const freq = freqAtClientX(clientX);
+    if (!ctrl || !Number.isFinite(freq) || freq <= 0) return;
+    const slice = activeSlice();
+    // SolidSDR 0.5.0 (#148): the DIGL/FDVL offset is applied below the carrier.
+    const offsetHz = !slice
+      ? 0
+      : ["DIGU", "FDVU"].includes(slice.mode)
+        ? slice.diguOffsetHz
+        : ["DIGL", "FDVL"].includes(slice.mode)
+          ? -slice.diglOffsetHz
+          : 0;
+    // 10 Hz: finer than a pixel at any normal zoom, and every Flex step divides it.
+    const hz = Math.round((freq * 1e6 + (offsetHz || 0)) / 10) * 10;
+    void ctrl.clickTune(hz / 1e6).catch((e) => console.warn("[yc] click tune", e));
+  };
+
   const sliceAnchorX = (slice: SliceState) => {
     const target = slice.diversityChild
       ? (state.status.slice[slice.diversityIndex.toString()] ?? slice)
@@ -192,6 +217,8 @@ export const PanafallProvider: ParentComponent<{
             dragOffset,
             setDragOffset,
             xToFreq,
+            freqAtClientX,
+            clickTuneAt,
           }}
         >
           {props.children}

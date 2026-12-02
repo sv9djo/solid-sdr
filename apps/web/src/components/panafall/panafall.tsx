@@ -9,6 +9,7 @@ import {
   createSignal,
   For,
   type JSX,
+  onCleanup,
   Show,
   splitProps,
   type ValidComponent,
@@ -18,6 +19,7 @@ import { useControls } from "~/context/controls";
 import useFlexRadio from "~/context/flexradio";
 import { usePanafall } from "~/context/panafall";
 import { usePreferences } from "~/context/preferences";
+import { ycRestricted } from "~/lib/yc-role";
 import {
   cn,
   frequencyToLabel,
@@ -129,7 +131,6 @@ export function Panafall(props: { index: number }) {
   const {
     panadapter,
     waterfall,
-    activeSlice,
     panadapterController,
     waterfallController,
     pxPerMHz,
@@ -144,6 +145,7 @@ export function Panafall(props: { index: number }) {
     panafallPortalRef,
     dragOffset,
     setDragOffset,
+    clickTuneAt,
   } = usePanafall();
 
   /** Cell-local mouse x, converted once per position change. */
@@ -260,8 +262,13 @@ export function Panafall(props: { index: number }) {
 
   createPointerListeners({
     target: clickRef,
-    onDown({ button, x }) {
+    onDown({ button, x, pointerId }) {
       if (button !== 0) return; // Only left mouse button
+      // Youth Console 8 (10-25): keep the pointer for the whole drag. Without it a spot label,
+      // the slice flag or a TNF sliding under the cursor counts as leaving, and the drag stops.
+      try {
+        clickRef()?.setPointerCapture(pointerId);
+      } catch {}
 
       setDragState({
         down: true,
@@ -270,11 +277,17 @@ export function Panafall(props: { index: number }) {
       });
     },
     onMove(event) {
-      if (!dragState.down) return;
+      if (!dragState.down || pinch) return;
       if (!dragState.dragging) {
+        // Youth Console 8 (11-09): a hand never holds the mouse still. Without this dead zone one
+        // pixel of jitter inside a (double) click started a pan drag, the pan moved under the
+        // pointer and the double click then tuned beside the signal.
+        if (Math.abs(clientXToCellX(event.x) - dragState.downX) < 5) return;
+        // Carry on from a translate still on screen; a stale originX from an earlier drag made
+        // the pan jump by kHz.
         setDragState({
           dragging: true,
-          originX: dragState.originX || dragState.downX,
+          originX: dragState.downX - dragOffset(),
         });
       }
       const newOffset = clientXToCellX(event.x) - dragState.originX;
@@ -287,6 +300,107 @@ export function Panafall(props: { index: number }) {
     onUp: finalizeDrag,
     onLeave: finalizeDrag,
   });
+
+  // ---- Youth Console 7.2.2: SmartSDR-style zoom ----
+  // Drag left/right on the frequency scale (right = in, left = out), pinch with two fingers on a
+  // touch screen, or Ctrl+wheel (also a trackpad pinch): the frequency under the pointer stays put.
+  let zoomPending: { bw: number; anchorFreq: number; anchorX: number } | undefined;
+  let zoomTimer: ReturnType<typeof setTimeout> | undefined;
+  let zoomSentAt = 0;
+  const sendZoom = () => {
+    zoomTimer = undefined;
+    const z = zoomPending;
+    zoomPending = undefined;
+    const ctrl = panadapterController();
+    const width = panadapterWrapperSize.width;
+    if (!z || !ctrl || !width) return;
+    const min = ctrl.minBandwidthMHz > 0 ? ctrl.minBandwidthMHz : 0.001;
+    const max = ctrl.maxBandwidthMHz > 0 ? ctrl.maxBandwidthMHz : 14;
+    const bw = Math.min(max, Math.max(min, z.bw));
+    const center = z.anchorFreq - (z.anchorX / width - 0.5) * bw;
+    zoomSentAt = Date.now();
+    void ctrl
+      .update({ centerFrequencyMHz: parseFloat(center.toFixed(6)), bandwidthMHz: bw })
+      .catch((e) => console.warn("[yc] zoom", e));
+  };
+  /** Zooms to bandwidth bw (MHz) keeping anchorFreq at cell x anchorX; at most ~12 commands a second. */
+  const zoomTo = (bw: number, anchorFreq: number, anchorX: number) => {
+    if (!Number.isFinite(bw) || bw <= 0) return;
+    zoomPending = { bw, anchorFreq, anchorX };
+    if (zoomTimer) return;
+    zoomTimer = setTimeout(sendZoom, Math.max(0, 80 - (Date.now() - zoomSentAt)));
+  };
+  const onScaleZoomDrag = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    const bw0 = panadapter()?.bandwidthMHz;
+    if (!bw0) return;
+    const anchorX = clientXToCellX(e.clientX);
+    const anchorFreq = xToFreq(anchorX);
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let zooming = false;
+    const move = (m: PointerEvent) => {
+      const dx = m.clientX - x0;
+      if (!zooming) {
+        if (Math.abs(dx) < 6 || Math.abs(dx) < Math.abs(m.clientY - y0)) return;
+        zooming = true;
+      }
+      zoomTo(bw0 * 2 ** (-dx / 120), anchorFreq, anchorX);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+  // Two fingers on the panadapter or waterfall: pinch zoom (one finger still drags as before).
+  const touches = new Map<number, number>();
+  let pinch: { dist: number; bw: number; anchorFreq: number; anchorX: number } | undefined;
+  const pinchDist = () => {
+    const xs = [...touches.values()];
+    return Math.abs(xs[0] - xs[1]);
+  };
+  createEffect(() => {
+    const el = clickRef();
+    if (!el) return;
+    const down = (e: PointerEvent) => {
+      if (e.pointerType !== "touch") return;
+      touches.set(e.pointerId, e.clientX);
+      if (touches.size !== 2) return;
+      const xs = [...touches.values()];
+      const anchorX = clientXToCellX((xs[0] + xs[1]) / 2);
+      const bw = panadapter()?.bandwidthMHz;
+      pinch = bw ? { dist: Math.max(pinchDist(), 20), bw, anchorFreq: xToFreq(anchorX), anchorX } : undefined;
+      // The first finger's pan drag stops here.
+      batch(() => {
+        setDragState({ down: false, dragging: false, originX: 0 });
+        setDragOffset(0);
+      });
+    };
+    const move = (e: PointerEvent) => {
+      if (!touches.has(e.pointerId)) return;
+      touches.set(e.pointerId, e.clientX);
+      if (pinch && touches.size === 2) zoomTo(pinch.bw * (pinch.dist / Math.max(pinchDist(), 20)), pinch.anchorFreq, pinch.anchorX);
+    };
+    const end = (e: PointerEvent) => {
+      touches.delete(e.pointerId);
+      if (touches.size < 2) pinch = undefined;
+    };
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+    onCleanup(() => {
+      el.removeEventListener("pointerdown", down);
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", end);
+      el.removeEventListener("pointercancel", end);
+    });
+  });
+  onCleanup(() => clearTimeout(zoomTimer));
 
   const updateScroll = (prevCenter: number, newCenter: number) => {
     if (dragOffset() === 0) {
@@ -382,7 +496,7 @@ export function Panafall(props: { index: number }) {
                       controller={panadapterController()}
                     />
                   </ResizablePanel>
-                  <Scale pan={pan()} />
+                  <Scale pan={pan()} onZoomDrag={onScaleZoomDrag} />
                   <ResizablePanel class="overflow-clip select-none">
                     <Show when={waterfall()}>
                       <Waterfall
@@ -400,43 +514,35 @@ export function Panafall(props: { index: number }) {
                       "cursor-crosshair": !dragState.dragging,
                     }}
                     class="absolute inset-0 select-none touch-none"
-                    onWheel={
-                      preferences.mousewheelTuning
-                        ? (e: WheelEvent) => {
-                            e.preventDefault();
-                            const delta = (
-                              preferences.invertMousewheelTuning
-                                ? e.deltaY < 0
-                                : e.deltaY > 0
-                            )
-                              ? 1
-                              : -1;
-                            dispatch({
-                              target: "slice.frequency",
-                              op: "adjust",
-                              delta,
-                            });
-                          }
-                        : undefined
-                    }
+                    onWheel={(e: WheelEvent) => {
+                      // Ctrl+wheel and a trackpad pinch (the browser adds Ctrl) zoom.
+                      if (e.ctrlKey && e.deltaY) {
+                        e.preventDefault();
+                        const bw = panadapter()?.bandwidthMHz;
+                        const x = clientXToCellX(e.clientX);
+                        if (bw) zoomTo(bw * Math.exp(Math.max(-1, Math.min(1, e.deltaY * 0.01))), xToFreq(x), x);
+                        return;
+                      }
+                      // Solid binds the handler once, so read the preference on every turn.
+                      if (!preferences.mousewheelTuning || !e.deltaY) return;
+                      e.preventDefault();
+                      const delta = (
+                        preferences.invertMousewheelTuning
+                          ? e.deltaY < 0
+                          : e.deltaY > 0
+                      )
+                        ? 1
+                        : -1;
+                      dispatch({
+                        target: "slice.frequency",
+                        op: "adjust",
+                        delta,
+                      });
+                    }}
                     onDblClick={(e: PointerEvent) => {
                       if (dragState.dragging) return;
                       setDragState("originX", 0);
-                      const slice = activeSlice();
-                      const offset = slice
-                        ? ["DIGU", "FDVU"].includes(slice.mode)
-                          ? slice.diguOffsetHz
-                          : ["DIGL", "FDVL"].includes(slice.mode)
-                            ? -slice.diglOffsetHz
-                            : 0
-                        : 0;
-                      const freq = roundToDecimals(
-                        xToFreq(clientXToCellX(e.clientX)),
-                        3,
-                      );
-                      panadapterController()?.clickTune(
-                        freq + offset / 1_000_000,
-                      );
+                      clickTuneAt(e.clientX);
                     }}
                     ref={setClickRef}
                   />
@@ -475,6 +581,8 @@ export function Panafall(props: { index: number }) {
                           {`Create TNF at ${Math.round(xToFreq(cellPosX()) * 1_000_000).toLocaleString("de-DE")} Hz`}
                         </ContextMenuItem>
                       </ContextMenuGroup>
+                      {/* Youth Console 7.2.2: global profiles and auto-save are the admin's. */}
+                      <Show when={!ycRestricted()}>
                       <ContextMenuSeparator />
                       <ContextMenuGroup>
                         <ContextMenuSub overlap>
@@ -541,6 +649,7 @@ export function Panafall(props: { index: number }) {
                           </ContextMenuPortal>
                         </ContextMenuSub>
                       </ContextMenuGroup>
+                      </Show>
                       <ContextMenuSeparator />
                       <ContextMenuGroup>
                         <ContextMenuCheckboxItem

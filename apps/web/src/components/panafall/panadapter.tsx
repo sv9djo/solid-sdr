@@ -17,6 +17,7 @@ import { usePanafall } from "~/context/panafall";
 import { usePreferences } from "~/context/preferences";
 import { useRuntime } from "~/context/runtime";
 import { deviceScale, pixelDensity } from "~/lib/device-scale";
+import { ycPanScale } from "~/lib/yc-display";
 import type { LinearScaleTick } from "../linear-scale";
 import { LinearScale } from "../linear-scale";
 import { DetachedSlices, Slice } from "../slice";
@@ -123,7 +124,7 @@ export function Panadapter(props: {
     const density = pixelDensity();
     const scale = deviceScale();
     resizeCallback(
-      Math.round((width * density) / scale),
+      Math.max(64, Math.round(((width * density) / scale) * ycPanScale())), // Youth Console: fewer bins on a slow link
       Math.round((height * density) / scale),
     );
   });

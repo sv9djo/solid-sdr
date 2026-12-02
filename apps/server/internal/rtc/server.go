@@ -5,6 +5,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -27,6 +28,9 @@ type Options struct {
 	TURNSecret         string
 	TURNTTL            time.Duration
 	ICETransportPolicy string
+
+	// RequireGateway denies radio connections unless the gateway header lists them.
+	RequireGateway bool
 }
 
 type Server struct {
@@ -40,6 +44,8 @@ type Server struct {
 	turnSecret         string
 	turnTTL            time.Duration
 	iceTransportPolicy string
+
+	requireGW bool
 }
 
 func New(disco *discovery.Service, opt Options) *Server {
@@ -93,6 +99,8 @@ func New(disco *discovery.Service, opt Options) *Server {
 		policy = "all"
 	}
 
+	startGuardOnce(os.Getenv("YC_GUARD_URL"))
+
 	return &Server{
 		disco:              disco,
 		api:                api,
@@ -103,6 +111,7 @@ func New(disco *discovery.Service, opt Options) *Server {
 		turnSecret:         opt.TURNSecret,
 		turnTTL:            opt.TURNTTL,
 		iceTransportPolicy: policy,
+		requireGW:          opt.RequireGateway,
 	}
 }
 
@@ -127,6 +136,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	cs := newClientSession(s, ws, cancel, clientIP)
+	cs.allowed = parseAllowedRadios(r.Header.Values(allowedRadiosHeader), s.requireGW)
+	cs.restricted = restrictedRole(r.Header.Values(roleHeader), s.requireGW)
+	cs.limits = parseOperatorLimits(r.Header)
+	cs.policy = parseTxPolicy(r.Header)
+	cs.ycUser = strings.TrimSpace(r.Header.Get(userHeader))
 	// Send config first. A new client must have it before it makes the PeerConnection.
 	cs.trySend(mustEncode(typeConfig, s.clientConfig(time.Now())))
 	cs.trySend(mustEncode(typeVersion, versionPayload{Version: s.version}))

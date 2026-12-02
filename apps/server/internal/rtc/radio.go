@@ -39,6 +39,8 @@ type radioConn struct {
 	serverToRadioRTTMax  time.Duration
 	onNetworkDiagnostics func(serverRadioNetworkDiagnostics)
 
+	slices *sliceTracker // transmit-slice frequency for the operator policy
+
 	downloadDC           *webrtc.DataChannel
 	pendingDownloadSeq   uint32
 	pendingDownloadSeqOk bool
@@ -197,6 +199,7 @@ func newRadioConn(
 		tcpConn:              tcp,
 		tcpDC:                dc,
 		pingCancel:           pingCancel,
+		slices:               newSliceTracker(),
 		onNetworkDiagnostics: onNetworkDiagnostics,
 	}
 
@@ -380,6 +383,7 @@ func (rc *radioConn) tcpForwarder(ctx context.Context, rd *bufio.Reader) {
 			}
 		}
 
+		rc.slices.observe(trimmed)
 		rc.sendTCPLine(b)
 
 		stream, ok := parseAudioStream(b)

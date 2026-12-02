@@ -22,6 +22,8 @@ import {
   createMIDIPorts,
   type MidiMapping,
   type MidiSource,
+  midiInputErrors,
+  openMIDIInput,
   type ParsedMidiMessage,
   parseMidiMessage,
 } from "~/lib/midi";
@@ -380,6 +382,16 @@ function AddMappingDialog(props: {
 
   const inputOptions = createMemo(() => availableInputTypes(capturedSource()));
 
+  // Youth Console 8.2.3: controllers this browser could not open (held by another program).
+  const busyInputs = createMemo(() => {
+    const port = selectedPort();
+    return midiInputErrors
+      .keys()
+      .toArray()
+      .filter((id) => !port || id === port)
+      .map((id) => inputs.get(id)?.name ?? id);
+  });
+
   const control = createMemo(() => {
     const value = target();
     return value ? CONTROL_REGISTRY[value.value] : undefined;
@@ -661,8 +673,10 @@ function AddMappingDialog(props: {
       setLastMessage(parsed);
     };
 
-    for (const input of inputs.values())
+    for (const input of inputs.values()) {
       input.addEventListener("midimessage", handleMessage);
+      openMIDIInput(input);
+    }
     onCleanup(() => {
       for (const input of inputs.values())
         input.removeEventListener("midimessage", handleMessage);
@@ -765,7 +779,24 @@ function AddMappingDialog(props: {
                     <SelectDescription>
                       <Show
                         when={capturedSource()}
-                        fallback={<span>Listening for input...</span>}
+                        fallback={
+                          <Show
+                            when={busyInputs().length}
+                            fallback={
+                              <span>
+                                Listening for input... move a knob or press a
+                                button on the controller.
+                              </span>
+                            }
+                          >
+                            <span class="text-red-500">
+                              Cannot open {busyInputs().join(", ")}: another
+                              program is using it (YC Link MIDI controller, DJ
+                              software). Close it there, then open this dialog
+                              again.
+                            </span>
+                          </Show>
+                        }
                       >
                         {(source) => (
                           <span>
@@ -1233,6 +1264,20 @@ function MidiSettingsInner() {
           </Callout>
         )}
       </Show>
+      <For each={midiInputErrors.keys().toArray()}>
+        {(id) => (
+          <Callout variant="error">
+            <CalloutTitle>
+              Cannot open {inputs.get(id)?.name ?? "MIDI device"}
+            </CalloutTitle>
+            <CalloutContent>
+              Another program is using this controller (YC Link MIDI
+              controller, DJ software), so its knobs and buttons do nothing
+              here. Close it there and reload this page.
+            </CalloutContent>
+          </Callout>
+        )}
+      </For>
       <Table class="whitespace-nowrap">
         <TableHeader sticky>
           <TableRow>

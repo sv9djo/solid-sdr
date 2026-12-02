@@ -49,6 +49,23 @@ import { useRtc } from "./rtc";
 
 const WS_STATES = ["Connecting...", "Established", "Closing...", "Closed"];
 
+// Youth Console 8.2.6: commands that ask the radio to transmit (PTT, tune, CW, CWX, DVK, VOX on).
+const TX_REQUEST = /^C\d+\|(?:xmit 1|transmit tune 1|cw key 1|cw ptt 1|cwx send |cwx macro send |dvk playback_start|transmit set vox_enable=1)/m;
+const TX_REQUEST_WINDOW_MS = 3000;
+// The radio's interlock reasons, as an operator reads them.
+const INTERLOCK_REASONS: Record<string, string> = {
+  RCA_TXREQ: "the RCA TX input holds it",
+  ACC_TXREQ: "the ACC TX input holds it",
+  BAD_MODE: "this mode cannot transmit",
+  TUNED_TOO_FAR: "the TX slice is tuned too far from the panadapter",
+  OUT_OF_BAND: "the TX frequency is outside the band",
+  OUT_OF_PA_RANGE: "the TX frequency is outside the transmitter's range",
+  CLIENT_TX_INHIBIT: "transmit is inhibited",
+  XVTR_RX_ONLY: "the transverter is receive only",
+  NO_TX_ASSIGNED: "no slice has TX",
+  TGXL: "the tuner holds it",
+};
+
 export const FlexRadioProvider: ParentComponent = (props) => {
   const [state, setState] = createStore(initialState());
 
@@ -87,10 +104,23 @@ export const FlexRadioProvider: ParentComponent = (props) => {
   };
 
   const debug = useDebugMode();
+  let lastTxRequestAt = 0; // Youth Console 8.2.6: last time this view asked the radio to transmit
   const flexClient = createMemo(() => {
     const pc = peerConnection();
     if (!pc || rtcState.connectionState !== "connected") return null;
-    const transport = debug.wrapTransportIfEnabled(new BridgeTransport(pc));
+    const bridge = new BridgeTransport(pc);
+    // Youth Console 8.2.6: remember when this view last asked the radio to transmit (see notices).
+    const create = bridge.createConnection.bind(bridge);
+    bridge.createConnection = () => {
+      const conn = create();
+      const send = conn.sendTcp.bind(conn);
+      conn.sendTcp = (data: string) => {
+        if (TX_REQUEST.test(data)) lastTxRequestAt = Date.now();
+        return send(data);
+      };
+      return conn;
+    };
+    const transport = debug.wrapTransportIfEnabled(bridge);
     return new FlexClient({ transport });
   });
 
@@ -291,10 +321,32 @@ export const FlexRadioProvider: ParentComponent = (props) => {
   });
 
   const previousToasts: Record<string, number> = {};
+  let lastInfoToast: number | undefined;
 
   const handleFlexMessage = (message: FlexWireMessage) => {
     switch (message.kind) {
       case "notice":
+        // Youth Console 8.2.2: "Client connected from IP 10.10.73.222" (and disconnected) comes every
+        // time any console, SmartSDR or YC Link joins or leaves the radio: browser console only.
+        if (/\b(?:dis)?connected from ip\b/i.test(message.text)) {
+          console.info(message.text);
+          break;
+        }
+        // Youth Console 8.2.6: "Interlock is preventing transmission" comes from the radio whenever
+        // its interlock is not ready (taking the radio, a band change, another program's PTT), also
+        // when nobody here keyed. A popup only when this view asked to transmit, with the reason.
+        if (/^interlock is preventing transmission/i.test(message.text)) {
+          const why = INTERLOCK_REASONS[state.status.radio.interlockReason ?? ""] ?? state.status.radio.interlockReason;
+          const text = why ? `${message.text}: ${why}` : message.text;
+          if (Date.now() - lastTxRequestAt > TX_REQUEST_WINDOW_MS) {
+            console.info(`${text} (nothing keyed here, no popup)`);
+            break;
+          }
+          console.warn(text);
+          if (previousToasts[message.text] !== undefined) ToastPrimitive.toaster.dismiss(previousToasts[message.text]);
+          previousToasts[message.text] = showToast({ description: text, variant: "warning", duration: 6000 });
+          break;
+        }
         // this keeps us from spamming duplicate messages
         if (message.text in previousToasts) {
           ToastPrimitive.toaster.dismiss(previousToasts[message.text]);
@@ -302,9 +354,13 @@ export const FlexRadioProvider: ParentComponent = (props) => {
         switch (message.severity) {
           case "info":
             console.info(message.text);
-            previousToasts[message.text] = showToast({
+            // Radio notices such as "The Elecraft KPA500 is now in STANDBY mode." come one after
+            // another: show only the newest one, briefly.
+            if (lastInfoToast !== undefined) ToastPrimitive.toaster.dismiss(lastInfoToast);
+            lastInfoToast = previousToasts[message.text] = showToast({
               description: message.text,
               variant: message.severity,
+              duration: 3000,
             });
             break;
           case "warning":
