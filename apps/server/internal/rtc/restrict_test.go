@@ -73,6 +73,15 @@ func TestOperatorMayRun(t *testing.T) {
 		"transmit set ptt_mic_override=1":              false,
 		"interlock band 1 tune_tx_suppress=0":          false,
 		"radio set debug_fake_pa_swr_fault=1":          false,
+		"autodx 0 enable 1":                            false,
+		"AUTODX 0 ENABLE 1":                            false,
+		"autodx 0 detect SV9ABC":                       false,
+		"autodx 0 trigger either":                      false,
+		"autodx 0 tx_delay_ms 200":                     false,
+		"autodx 0 exchange \"5NN 20\"":                 false,
+		"autodx 0 enable 0":                            true,
+		"autodx 0 enable 0 detect SV9ABC":              false,
+		"sub autodx all":                               true,
 	}
 	for cmd, want := range cases {
 		if got := operatorMayRun(cmd); got != want {

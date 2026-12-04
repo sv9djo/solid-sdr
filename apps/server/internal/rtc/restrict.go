@@ -182,6 +182,13 @@ func operatorMayRunAs(cmd string, lim operatorLimits) bool {
 		}
 	}
 
+	// Auto DX (firmware 4.3) makes the radio call and answer a DX by itself: it transmits with
+	// nobody at the key, past the console's TX limit, time slot and the RUN/INBAND lockout. Only
+	// the admin may set it up or arm it; an operator may still disarm it ("enable 0").
+	if len(words) >= 2 && words[0] == "autodx" {
+		return len(words) == 4 && words[2] == "enable" && words[3] == "0"
+	}
+
 	// Disconnecting another client (e.g. the shack's SmartSDR).
 	if len(words) >= 3 && words[0] == "client" && words[1] == "disconnect" {
 		return false
